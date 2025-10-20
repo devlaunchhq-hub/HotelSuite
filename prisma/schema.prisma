@@ -1,0 +1,505 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+// Core Models
+model User {
+  id        String   @id @default(cuid())
+  email     String   @unique
+  name      String?
+  role      UserRole @default(STAFF)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  // Relations
+  employee        Employee?
+  posts           Post[]
+  auditLogs       AuditLog[]
+  notifications   Notification[]
+  messages        Message[]
+  approvedTimeOffRequests TimeOffRequest[] @relation("TimeOffApprover")
+  generatedComplianceReports ComplianceReport[] @relation("ComplianceReportGenerator")
+
+  @@map("users")
+}
+
+model Post {
+  id        String   @id @default(cuid())
+  title     String
+  content   String?
+  published Boolean  @default(false)
+  authorId  String
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  author User @relation(fields: [authorId], references: [id], onDelete: Cascade)
+
+  @@map("posts")
+}
+
+// Hotel Management Models
+model Department {
+  id          String   @id @default(cuid())
+  name        String
+  description String?
+  color       String   @default("#3B82F6")
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  // Relations
+  employees   Employee[]
+  shifts      Shift[]
+  tasks       Task[]
+  positions   Position[]
+
+  @@map("departments")
+}
+
+model Position {
+  id           String   @id @default(cuid())
+  title        String
+  description  String?
+  departmentId String
+  baseSalary   Float?
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  // Relations
+  department Department @relation(fields: [departmentId], references: [id], onDelete: Cascade)
+  employees  Employee[]
+
+  @@map("positions")
+}
+
+model Employee {
+  id           String   @id @default(cuid())
+  userId       String?  @unique
+  employeeId   String   @unique
+  firstName    String
+  lastName     String
+  email        String   @unique
+  phone        String?
+  positionId   String
+  departmentId String
+  hireDate     DateTime
+  status       EmployeeStatus @default(ACTIVE)
+  hourlyRate   Float
+  maxHours     Int      @default(40)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  // Relations
+  user         User?           @relation(fields: [userId], references: [id])
+  position     Position        @relation(fields: [positionId], references: [id])
+  department   Department      @relation(fields: [departmentId], references: [id])
+  skills       EmployeeSkill[]
+  availability Availability[]
+  shifts       Shift[]
+  tasks        Task[] @relation("TaskAssignee")
+  createdTasks Task[] @relation("TaskCreator")
+  timeOffRequests TimeOffRequest[]
+  performanceReviews PerformanceReview[]
+  reviewedPerformanceReviews PerformanceReview[] @relation("PerformanceReviewer")
+  messages     Message[] @relation("MessageFrom")
+  receivedMessages Message[] @relation("MessageTo")
+  timeClockEntries TimeClockEntry[]
+  handoversFrom Handover[] @relation("HandoverFrom")
+  handoversTo Handover[] @relation("HandoverTo")
+  auditLogs   AuditLog[]
+  notifications Notification[]
+
+  @@map("employees")
+}
+
+model Skill {
+  id          String   @id @default(cuid())
+  name        String   @unique
+  category    String
+  description String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  // Relations
+  employees EmployeeSkill[]
+
+  @@map("skills")
+}
+
+model EmployeeSkill {
+  id         String   @id @default(cuid())
+  employeeId String
+  skillId    String
+  level      SkillLevel @default(BEGINNER)
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  // Relations
+  employee Employee @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  skill    Skill    @relation(fields: [skillId], references: [id], onDelete: Cascade)
+
+  @@unique([employeeId, skillId])
+  @@map("employee_skills")
+}
+
+model Availability {
+  id         String   @id @default(cuid())
+  employeeId String
+  dayOfWeek  Int      // 0 = Sunday, 1 = Monday, etc.
+  startTime  String   // HH:mm format
+  endTime    String   // HH:mm format
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  // Relations
+  employee Employee @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+
+  @@unique([employeeId, dayOfWeek])
+  @@map("availability")
+}
+
+// Scheduling Models
+model Shift {
+  id           String      @id @default(cuid())
+  shiftNumber  String      @unique
+  departmentId String
+  employeeId   String?
+  date         DateTime
+  startTime    String      // HH:mm format
+  endTime      String      // HH:mm format
+  status       ShiftStatus @default(SCHEDULED)
+  breakTime    Int         @default(30) // minutes
+  overtime     Int         @default(0)  // minutes
+  notes        String?
+  createdAt    DateTime    @default(now())
+  updatedAt    DateTime    @updatedAt
+
+  // Relations
+  department   Department      @relation(fields: [departmentId], references: [id], onDelete: Cascade)
+  employee     Employee?       @relation(fields: [employeeId], references: [id])
+  tasks        Task[]
+  handovers    Handover[]
+  timeClockEntries TimeClockEntry[]
+
+  @@map("shifts")
+}
+
+model TimeClockEntry {
+  id        String           @id @default(cuid())
+  shiftId   String
+  employeeId String
+  clockIn   DateTime?
+  clockOut  DateTime?
+  type      TimeClockType
+  notes     String?
+  createdAt DateTime         @default(now())
+  updatedAt DateTime         @updatedAt
+
+  // Relations
+  shift   Shift   @relation(fields: [shiftId], references: [id], onDelete: Cascade)
+  employee Employee @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+
+  @@map("time_clock_entries")
+}
+
+model Handover {
+  id          String   @id @default(cuid())
+  shiftId     String
+  fromEmployeeId String
+  toEmployeeId   String
+  notes       String
+  priority    HandoverPriority @default(NORMAL)
+  status      HandoverStatus @default(PENDING)
+  completedAt DateTime?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  // Relations
+  shift       Shift    @relation(fields: [shiftId], references: [id], onDelete: Cascade)
+  fromEmployee Employee @relation("HandoverFrom", fields: [fromEmployeeId], references: [id])
+  toEmployee   Employee @relation("HandoverTo", fields: [toEmployeeId], references: [id])
+
+  @@map("handovers")
+}
+
+// Task Management Models
+model Task {
+  id           String      @id @default(cuid())
+  title        String
+  description  String?
+  departmentId String
+  shiftId      String?
+  assignedToId String?
+  createdById  String?
+  priority     TaskPriority @default(MEDIUM)
+  status       TaskStatus @default(PENDING)
+  dueDate      DateTime?
+  completedAt  DateTime?
+  estimatedTime Int?       // minutes
+  actualTime   Int?       // minutes
+  notes        String?
+  createdAt    DateTime    @default(now())
+  updatedAt    DateTime    @updatedAt
+
+  // Relations
+  department Department @relation(fields: [departmentId], references: [id], onDelete: Cascade)
+  shift     Shift?     @relation(fields: [shiftId], references: [id])
+  assignedTo Employee? @relation("TaskAssignee", fields: [assignedToId], references: [id])
+  createdBy Employee? @relation("TaskCreator", fields: [createdById], references: [id])
+
+  @@map("tasks")
+}
+
+// Time Off Management
+model TimeOffRequest {
+  id          String           @id @default(cuid())
+  employeeId  String
+  type        TimeOffType
+  startDate   DateTime
+  endDate     DateTime
+  reason      String
+  status      TimeOffStatus    @default(PENDING)
+  approvedById String?
+  approvedAt  DateTime?
+  rejectedReason String?
+  createdAt   DateTime         @default(now())
+  updatedAt   DateTime         @updatedAt
+
+  // Relations
+  employee Employee @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  approver User?    @relation("TimeOffApprover", fields: [approvedById], references: [id])
+
+  @@map("time_off_requests")
+}
+
+// Performance Management
+model PerformanceReview {
+  id          String      @id @default(cuid())
+  employeeId  String
+  reviewerId  String
+  period      String      // e.g., "2024-Q1"
+  rating      Int         // 1-5 scale
+  comments    String?
+  goals       String?
+  achievements String?
+  improvements String?
+  createdAt   DateTime    @default(now())
+  updatedAt   DateTime    @updatedAt
+
+  // Relations
+  employee Employee @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  reviewer Employee @relation("PerformanceReviewer", fields: [reviewerId], references: [id])
+
+  @@map("performance_reviews")
+}
+
+// Communication Models
+model Message {
+  id          String      @id @default(cuid())
+  fromUserId  String?
+  fromEmployeeId String?
+  toEmployeeId String?
+  subject     String?
+  content     String
+  type        MessageType @default(GENERAL)
+  priority    MessagePriority @default(NORMAL)
+  status      MessageStatus @default(UNREAD)
+  createdAt   DateTime    @default(now())
+  updatedAt   DateTime    @updatedAt
+
+  // Relations
+  fromUser    User?     @relation(fields: [fromUserId], references: [id])
+  fromEmployee Employee? @relation("MessageFrom", fields: [fromEmployeeId], references: [id])
+  toEmployee   Employee? @relation("MessageTo", fields: [toEmployeeId], references: [id])
+
+  @@map("messages")
+}
+
+model Notification {
+  id          String           @id @default(cuid())
+  userId      String?
+  employeeId  String?
+  title       String
+  message     String
+  type        NotificationType @default(GENERAL)
+  isRead      Boolean          @default(false)
+  createdAt   DateTime         @default(now())
+  updatedAt   DateTime         @updatedAt
+
+  // Relations
+  user     User?     @relation(fields: [userId], references: [id])
+  employee Employee? @relation(fields: [employeeId], references: [id])
+
+  @@map("notifications")
+}
+
+// Analytics and Compliance
+model AuditLog {
+  id          String      @id @default(cuid())
+  userId      String?
+  employeeId  String?
+  action      String
+  entityType  String
+  entityId    String
+  oldValues   String?
+  newValues   String?
+  ipAddress   String?
+  userAgent   String?
+  createdAt   DateTime    @default(now())
+
+  // Relations
+  user     User?     @relation(fields: [userId], references: [id])
+  employee Employee? @relation(fields: [employeeId], references: [id])
+
+  @@map("audit_logs")
+}
+
+model ComplianceReport {
+  id            String            @id @default(cuid())
+  type          ComplianceType
+  period        String
+  data          String            // JSON data
+  status        ReportStatus      @default(PENDING)
+  generatedById String?
+  createdAt     DateTime          @default(now())
+  updatedAt     DateTime          @updatedAt
+
+  // Relations
+  generatedBy User? @relation("ComplianceReportGenerator", fields: [generatedById], references: [id])
+
+  @@map("compliance_reports")
+}
+
+// Enums
+enum UserRole {
+  ADMIN
+  MANAGER
+  SUPERVISOR
+  STAFF
+}
+
+enum EmployeeStatus {
+  ACTIVE
+  INACTIVE
+  ON_LEAVE
+  TERMINATED
+}
+
+enum SkillLevel {
+  BEGINNER
+  INTERMEDIATE
+  ADVANCED
+  EXPERT
+}
+
+enum ShiftStatus {
+  SCHEDULED
+  IN_PROGRESS
+  COMPLETED
+  CANCELLED
+  NO_SHOW
+}
+
+enum TimeClockType {
+  CLOCK_IN
+  CLOCK_OUT
+  BREAK_START
+  BREAK_END
+}
+
+enum HandoverPriority {
+  LOW
+  NORMAL
+  HIGH
+  URGENT
+}
+
+enum HandoverStatus {
+  PENDING
+  IN_PROGRESS
+  COMPLETED
+  OVERDUE
+}
+
+enum TaskPriority {
+  LOW
+  MEDIUM
+  HIGH
+  URGENT
+}
+
+enum TaskStatus {
+  PENDING
+  IN_PROGRESS
+  COMPLETED
+  CANCELLED
+  OVERDUE
+}
+
+enum TimeOffType {
+  VACATION
+  SICK_LEAVE
+  PERSONAL
+  MATERNITY
+  PATERNITY
+  UNPAID
+}
+
+enum TimeOffStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  CANCELLED
+}
+
+enum MessageType {
+  GENERAL
+  HANDOVER
+  TASK_ASSIGNMENT
+  SCHEDULE_CHANGE
+  URGENT
+}
+
+enum MessagePriority {
+  LOW
+  NORMAL
+  HIGH
+  URGENT
+}
+
+enum MessageStatus {
+  UNREAD
+  READ
+  ARCHIVED
+}
+
+enum NotificationType {
+  GENERAL
+  SCHEDULE_CHANGE
+  TASK_ASSIGNED
+  TIME_OFF_APPROVED
+  TIME_OFF_REJECTED
+  HANDOVER_REQUIRED
+  URGENT
+}
+
+enum ComplianceType {
+  LABOR_HOURS
+  BREAK_TIME
+  OVERTIME
+  CERTIFICATION
+  SAFETY
+}
+
+enum ReportStatus {
+  PENDING
+  GENERATED
+  FAILED
+}
